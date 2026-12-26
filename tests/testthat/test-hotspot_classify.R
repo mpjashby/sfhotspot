@@ -1,10 +1,6 @@
 # The classification tests need several time periods and occupied cells, but not
 # the full example dataset. Evenly spaced rows retain the complete date range in
 # a 200-point fixture rather than taking 200 records from only the earliest dates.
-# Temporarily skip these tests without lubridate; remove the dependency in #100:
-# https://github.com/mpjashby/sfhotspot/issues/100
-testthat::skip_if_not_installed("lubridate")
-
 data_sf <- memphis_robberies[unique(round(seq(
   1,
   nrow(memphis_robberies),
@@ -60,6 +56,7 @@ test_that("error if inputs aren't of correct length", {
 
 test_that("error if values are of the correct type/length but are invalid", {
   expect_error(hotspot_classify(data_sf, start = Sys.Date()))
+  expect_error(hotspot_classify(data_sf, start = as.Date("2019-06-01")))
 })
 
 
@@ -144,4 +141,130 @@ test_that("cell size is extracted silently from a supplied grid (#87)", {
 
   expect_false(any(grepl("Cell size set", messages, fixed = TRUE)))
   expect_equal(grid_result$hotspot_category, expected$hotspot_category)
+})
+
+test_that("Date and POSIXct inputs work across period types (#100)", {
+  data_date <- data_sf
+  data_date$date <- as.Date(data_date$date)
+
+  expect_s3_class(
+    hotspot_classify(
+      data_date,
+      period = "1 month",
+      cell_size = cell_size,
+      quiet = TRUE
+    ),
+    "hspt_c"
+  )
+
+  # Exercise the `unit == "year"` branch for both Date and POSIXct
+  years_seq <- rep(
+    c("2020-06-15", "2021-06-15", "2022-06-15", "2023-06-15", "2024-06-15"),
+    length.out = nrow(data_sf)
+  )
+  data_years_date <- data_date
+  data_years_date$date <- as.Date(years_seq)
+  expect_s3_class(
+    hotspot_classify(
+      data_years_date,
+      period = "1 year",
+      cell_size = cell_size,
+      quiet = TRUE
+    ),
+    "hspt_c"
+  )
+
+  data_years_posix <- data_sf
+  data_years_posix$date <- as.POSIXct(
+    paste(years_seq, "12:00:00"),
+    tz = "UTC"
+  )
+  expect_s3_class(
+    hotspot_classify(
+      data_years_posix,
+      period = "1 year",
+      cell_size = cell_size,
+      quiet = TRUE
+    ),
+    "hspt_c"
+  )
+
+  # Exercise sub-day POSIXct periods (`!inherits(dates, "Date")`)
+  data_hours <- data_sf
+  data_hours$date <- seq(
+    as.POSIXct("2024-02-27 12:00:00", tz = "UTC"),
+    as.POSIXct("2024-02-29 23:59:59", tz = "UTC"),
+    length.out = nrow(data_hours)
+  )
+  expect_s3_class(
+    hotspot_classify(
+      data_hours,
+      period = "12 hours",
+      cell_size = cell_size,
+      quiet = TRUE
+    ),
+    "hspt_c"
+  )
+})
+
+test_that("data ending on 29 February is classified without dropping points (#100)", {
+  leap_dates <- rep(
+    c("2023-10-15", "2023-11-15", "2023-12-15", "2024-01-15", "2024-02-29"),
+    length.out = nrow(data_sf)
+  )
+
+  data_leap_date <- data_sf
+  data_leap_date$date <- as.Date(leap_dates)
+
+  period_totals_date <- integer()
+  local_mocked_bindings(
+    gistar = function(counts, ...) {
+      period_totals_date <<- c(period_totals_date, sum(counts$n))
+      counts$gistar <- 1
+      counts$pvalue <- 1
+      counts
+    },
+    .package = "sfhotspot"
+  )
+
+  leap_date_result <- hotspot_classify(
+    data_leap_date,
+    period = "1 month",
+    cell_size = cell_size,
+    quiet = TRUE
+  )
+  expect_s3_class(leap_date_result, "hspt_c")
+  expect_length(period_totals_date, 5)
+  expect_equal(sum(period_totals_date), nrow(data_leap_date))
+
+  data_leap_posix <- data_sf
+  data_leap_posix$date <- as.POSIXct(
+    ifelse(
+      leap_dates == "2024-02-29",
+      "2024-02-29 23:59:59",
+      paste(leap_dates, "12:00:00")
+    ),
+    tz = "UTC"
+  )
+
+  period_totals_posix <- integer()
+  local_mocked_bindings(
+    gistar = function(counts, ...) {
+      period_totals_posix <<- c(period_totals_posix, sum(counts$n))
+      counts$gistar <- 1
+      counts$pvalue <- 1
+      counts
+    },
+    .package = "sfhotspot"
+  )
+
+  leap_posix_result <- hotspot_classify(
+    data_leap_posix,
+    period = "1 month",
+    cell_size = cell_size,
+    quiet = TRUE
+  )
+  expect_s3_class(leap_posix_result, "hspt_c")
+  expect_length(period_totals_posix, 5)
+  expect_equal(sum(period_totals_posix), nrow(data_leap_posix))
 })

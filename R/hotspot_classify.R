@@ -123,9 +123,6 @@ hotspot_classify <- function(
   params = hotspot_classify_params(),
   quiet = FALSE
 ) {
-  # Check for dependencies
-  rlang::check_installed("lubridate", reason = "to use `hotspot_classify()`")
-
   # Process arguments that are column names
   time <- ifelse(
     rlang::quo_is_null(rlang::enquo(time)),
@@ -221,7 +218,22 @@ hotspot_classify <- function(
 
   # Error if start date is before first time in data
   if (!rlang::is_null(start)) {
-    if (start > min(data[[time]])) {
+    min_time <- min(data[[time]])
+    start_cmp <- start
+    if (inherits(start_cmp, "Date") && inherits(min_time, "POSIXt")) {
+      tz <- attr(min_time, "tzone")[1]
+      start_cmp <- as.POSIXct(
+        format(start_cmp),
+        tz = if (is.null(tz) || !nzchar(tz)) "" else tz
+      )
+    } else if (inherits(start_cmp, "POSIXt") && inherits(min_time, "Date")) {
+      tz <- attr(start_cmp, "tzone")[1]
+      min_time <- as.POSIXct(
+        format(min_time),
+        tz = if (is.null(tz) || !nzchar(tz)) "" else tz
+      )
+    }
+    if (start_cmp > min_time) {
       cli::cli_abort(
         "{.arg start} must be before the first date/time in ",
         "{.var data}."
@@ -369,10 +381,10 @@ hotspot_classify <- function(
 
   # Add a final date in the future so that splitting data with `cut()` includes
   # all values
-  if (lubridate::is.Date(dates)) {
-    dates <- c(dates, as.Date(max(data[[time]])) + lubridate::years(1))
+  if (inherits(dates, "Date")) {
+    dates <- c(dates, as.Date(max(data[[time]])) + 1)
   } else {
-    dates <- c(dates, max(data[[time]]) + lubridate::years(1))
+    dates <- c(dates, max(data[[time]]) + 1)
   }
 
   # If the user has provided a grid then extract the approximate cell size from
@@ -395,8 +407,8 @@ hotspot_classify <- function(
 
   # Categorise data by period
   if (unit == "year") {
-    data$period <- lubridate::year(data[[time]])
-  } else if (lubridate::is.Date(dates)) {
+    data$period <- as.integer(format(data[[time]], "%Y"))
+  } else if (inherits(dates, "Date")) {
     data$period <- cut(
       as.Date(data[[time]]),
       breaks = dates,
