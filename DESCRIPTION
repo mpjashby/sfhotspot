@@ -37,7 +37,6 @@ Depends:
 Suggests:
     testthat (>= 3.0.0),
     knitr,
-    lubridate,
     rmarkdown,
     quarto
 LazyData: true
